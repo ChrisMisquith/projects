@@ -1,0 +1,67 @@
+package dev.tiltcontroller
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
+
+class SteeringTest {
+    @Test
+    fun `wheel direction follows the screen even when held at an incline`() {
+        val steering = TiltSteering()
+        steering.update(orientation(55.0, 0.0))
+        steering.calibrate()
+
+        assertEquals(0.5f, steering.update(orientation(55.0, 18.5)), 0.0001f)
+        assertEquals(-0.5f, steering.update(orientation(55.0, -18.5)), 0.0001f)
+    }
+
+    @Test
+    fun `small movement stays neutral and large movement saturates`() {
+        val steering = TiltSteering()
+        steering.update(orientation(0.0, 10.0))
+        steering.calibrate()
+
+        assertEquals(0f, steering.update(orientation(0.0, 11.0)), 0f)
+        assertEquals(1f, steering.update(orientation(0.0, 80.0)), 0f)
+        assertEquals(-1f, steering.update(orientation(0.0, -80.0)), 0f)
+    }
+
+    @Test
+    fun `reset and recalibration clear the previous steering position`() {
+        val steering = TiltSteering()
+        steering.update(orientation(0.0, 0.0))
+        steering.calibrate()
+        steering.update(orientation(0.0, 13.0))
+        steering.calibrate()
+        assertEquals(0f, steering.update(orientation(0.0, 13.0)), 0f)
+
+        steering.reset()
+        steering.calibrate()
+        assertFalse(steering.calibrated)
+        assertEquals(0f, steering.update(orientation(0.0, 60.0)), 0f)
+    }
+
+    @Test
+    fun `opposite touch directions cancel and releasing controls clears input`() {
+        val left = ControllerState(tiltMode = false).withControl(Control.LEFT, true)
+        assertEquals(-1f, left.steering, 0f)
+
+        val both = left.withControl(Control.RIGHT, true).withControl(Control.ACCELERATE, true)
+        assertEquals(0f, both.steering, 0f)
+        assertEquals(1f, both.withControl(Control.LEFT, false).steering, 0f)
+        assertEquals(ControllerState(tiltMode = false), both.withControl(Control.BRAKE, true).releaseAll())
+    }
+
+    private fun orientation(incline: Double, clockwise: Double): FloatArray {
+        val pitch = Math.toRadians(incline)
+        val turn = Math.toRadians(-clockwise)
+        val c = cos(turn).toFloat()
+        val s = sin(turn).toFloat()
+        val cp = cos(pitch).toFloat()
+        val sp = sin(pitch).toFloat()
+
+        return floatArrayOf(c, -s, 0f, cp * s, cp * c, -sp, sp * s, sp * c, cp)
+    }
+}
