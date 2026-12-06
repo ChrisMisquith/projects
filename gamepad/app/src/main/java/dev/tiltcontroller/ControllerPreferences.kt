@@ -1,0 +1,56 @@
+package dev.tiltcontroller
+
+import android.content.Context
+
+internal class ControllerPreferences(context: Context) {
+    private val preferences = context.getSharedPreferences("controller", Context.MODE_PRIVATE)
+
+    fun loadLayout(): ControlLayout = preferences.getString("gamepad.layout", null)?.let(::decodeLayout) ?: XboxLayout
+
+    fun saveLayout(layout: ControlLayout) {
+        preferences.edit().putString("gamepad.layout", encodeLayout(layout)).apply()
+    }
+
+    // Keep the previous driving configuration accessible as a preset after upgrading.
+    fun drivingLayout(): ControlLayout {
+        val steering = preferences.getString("steering", "TILT")
+        val pedals = preferences.getString("pedals", "BUTTONS")
+        fun position(oldName: String): ControlPosition? {
+            val key = "layout.$steering.$pedals.$oldName"
+            val x = preferences.getFloat("$key.x", -1f)
+            val y = preferences.getFloat("$key.y", -1f)
+            return if (x in 0f..1f && y in 0f..1f) ControlPosition(x, y) else null
+        }
+        return buildMap {
+            when (steering) {
+                "ANALOG" -> put(Control.STEERING, position("STEERING"))
+                "BUTTONS" -> {
+                    put(Control.LEFT, position("LEFT"))
+                    put(Control.RIGHT, position("RIGHT"))
+                }
+                else -> put(Control.TILT, position("TILT_WHEEL"))
+            }
+            put(if (pedals == "ANALOG") Control.LT_ANALOG else Control.LT_BUTTON, position("REVERSE") ?: ControlPosition(.75f, .9f))
+            put(if (pedals == "ANALOG") Control.RT_ANALOG else Control.RT_BUTTON, position("FORWARD") ?: ControlPosition(1f, .9f))
+            put(Control.BRAKE, position("BRAKE") ?: ControlPosition(1f, 0f))
+        }
+    }
+}
+
+internal fun encodeLayout(layout: ControlLayout): String =
+    layout.entries.joinToString("|") { (control, position) ->
+        if (position == null) control.name else "${control.name}:${position.x}:${position.y}:${position.scale}"
+    }
+
+internal fun decodeLayout(value: String): ControlLayout = buildMap {
+    for (item in value.split('|')) {
+        val parts = item.split(':')
+        val control = Control.entries.firstOrNull { it.name == parts[0] } ?: continue
+        val x = parts.getOrNull(1)?.toFloatOrNull()
+        val y = parts.getOrNull(2)?.toFloatOrNull()
+        val scale = parts.getOrNull(3)?.toFloatOrNull()
+            ?.takeIf { it in MIN_CONTROL_SCALE..MAX_CONTROL_SCALE } ?: 1f
+        control.alternate?.let { remove(it) }
+        put(control, if (x != null && y != null && x in 0f..1f && y in 0f..1f) ControlPosition(x, y, scale) else null)
+    }
+}

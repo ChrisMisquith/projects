@@ -43,17 +43,6 @@ class SteeringTest {
         assertEquals(0f, steering.update(orientation(0.0, 60.0)), 0f)
     }
 
-    @Test
-    fun `opposite touch directions cancel and releasing controls clears input`() {
-        val left = ControllerState(tiltMode = false).withControl(Control.LEFT, true)
-        assertEquals(-1f, left.steering, 0f)
-
-        val both = left.withControl(Control.RIGHT, true).withControl(Control.ACCELERATE, true)
-        assertEquals(0f, both.steering, 0f)
-        assertEquals(1f, both.withControl(Control.LEFT, false).steering, 0f)
-        assertEquals(ControllerState(tiltMode = false), both.withControl(Control.BRAKE, true).releaseAll())
-    }
-
     private fun orientation(incline: Double, clockwise: Double): FloatArray {
         val pitch = Math.toRadians(incline)
         val turn = Math.toRadians(-clockwise)

@@ -13,9 +13,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 
 class MainActivity : ComponentActivity(), SensorEventListener {
+    private val preferences by lazy { ControllerPreferences(this) }
     private val sensorManager by lazy { getSystemService(SensorManager::class.java) }
     private val rotationSensor by lazy {
         sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
@@ -26,28 +30,39 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val screenMatrix = FloatArray(9)
     private var lastDisplayRotation: Int? = null
     private var listening = false
-    private var controller by mutableStateOf(ControllerState())
+
+    private var state by mutableStateOf(ControllerState())
+    private var savedLayout by mutableStateOf(XboxLayout)
+    private var draft by mutableStateOf<ControlLayout?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val transparent = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(transparent), SystemBarStyle.dark(transparent))
-        val sensorAvailable = rotationSensor != null
-        controller = ControllerState(
-            tiltMode = savedInstanceState?.getBoolean("tiltMode", sensorAvailable) ?: sensorAvailable,
-            sensorAvailable = sensorAvailable,
-        )
+        enterFullscreen()
+        state = ControllerState(sensorAvailable = rotationSensor != null)
+        savedLayout = preferences.loadLayout()
+        draft = savedInstanceState?.getString("gamepad.draft")?.let(::decodeLayout)
         setContent {
             ControllerScreen(
-                state = controller,
-                onModeChanged = ::changeMode,
+                state = state,
+                layout = draft ?: savedLayout,
+                editing = draft != null,
+                onEdit = {
+                    state = state.releaseAll()
+                    draft = savedLayout
+                },
+                onChangeLayout = { draft = it },
+                onDrivingLayout = { draft = preferences.drivingLayout() },
+                onCancel = { draft = null },
+                onSave = ::saveLayout,
                 onCalibrate = {
                     steering.calibrate()
-                    controller = controller.copy(calibrated = steering.calibrated, tiltSteering = 0f)
+                    state = state.withInput(Control.TILT, Neutral).copy(calibrated = steering.calibrated)
                 },
-                onControlChanged = { control, pressed ->
-                    if (!pressed || lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                        controller = controller.withControl(control, pressed)
+                onInput = { control, input ->
+                    if (input == Neutral || (draft == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
+                        state = state.withInput(control, input)
                     }
                 },
             )
@@ -56,31 +71,47 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
-        if (controller.tiltMode) startSensor()
+        updateSensor()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enterFullscreen()
+    }
+
+    private fun enterFullscreen() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     override fun onPause() {
         stopSensor()
-        controller = controller.releaseAll()
+        state = state.releaseAll()
         super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("tiltMode", controller.tiltMode)
+        draft?.let { outState.putString("gamepad.draft", encodeLayout(it)) }
         super.onSaveInstanceState(outState)
     }
 
-    private fun changeMode(tiltMode: Boolean) {
-        if (tiltMode == controller.tiltMode) return
-        stopSensor()
-        controller = controller.releaseAll().copy(tiltMode = tiltMode)
-        if (tiltMode) startSensor()
+    private fun saveLayout() {
+        savedLayout = draft ?: return
+        preferences.saveLayout(savedLayout)
+        draft = null
+        updateSensor()
     }
 
-    private fun startSensor() {
-        val sensor = rotationSensor ?: return
-        listening = sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
-        if (!listening) controller = controller.releaseAll().copy(tiltMode = false, sensorAvailable = false)
+    private fun updateSensor() {
+        if (Control.TILT !in savedLayout) {
+            if (listening) stopSensor()
+        } else if (!listening) {
+            val sensor = rotationSensor ?: return
+            listening = sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+            if (!listening) state = state.copy(sensorAvailable = false)
+        }
     }
 
     private fun stopSensor() {
@@ -88,7 +119,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         listening = false
         lastDisplayRotation = null
         steering.reset()
-        controller = controller.copy(sensorReady = false, calibrated = false, tiltSteering = 0f)
+        state = state.withInput(Control.TILT, Neutral).copy(sensorReady = false, calibrated = false)
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -107,9 +138,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
         }
         if (!SensorManager.remapCoordinateSystem(deviceMatrix, screenX, screenY, screenMatrix)) return
-
         val value = steering.update(screenMatrix)
-        controller = controller.copy(sensorReady = true, calibrated = steering.calibrated, tiltSteering = value)
+        state = state.withInput(Control.TILT, if (draft == null) GamepadInput(value) else Neutral)
+            .copy(sensorReady = true, calibrated = steering.calibrated)
     }
 
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit

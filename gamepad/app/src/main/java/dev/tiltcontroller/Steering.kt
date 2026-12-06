@@ -46,37 +46,3 @@ private fun normalizeSteering(degrees: Float): Float {
     return if (magnitude == 0f || degrees >= 0f) magnitude else -magnitude
 }
 
-internal enum class Control { LEFT, RIGHT, ACCELERATE, BRAKE }
-
-internal data class ControllerState(
-    val tiltMode: Boolean = true,
-    val sensorAvailable: Boolean = false,
-    val sensorReady: Boolean = false,
-    val calibrated: Boolean = false,
-    val tiltSteering: Float = 0f,
-    val left: Boolean = false,
-    val right: Boolean = false,
-    val throttle: Boolean = false,
-    val brake: Boolean = false,
-) {
-    val steering: Float
-        get() = if (tiltMode) tiltSteering else when {
-            left == right -> 0f
-            left -> -1f
-            else -> 1f
-        }
-
-    fun withControl(control: Control, pressed: Boolean): ControllerState = when (control) {
-        Control.LEFT -> copy(left = pressed)
-        Control.RIGHT -> copy(right = pressed)
-        Control.ACCELERATE -> copy(throttle = pressed)
-        Control.BRAKE -> copy(brake = pressed)
-    }
-
-    fun releaseAll(): ControllerState = copy(
-        left = false,
-        right = false,
-        throttle = false,
-        brake = false,
-    )
-}

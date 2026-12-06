@@ -1,26 +1,26 @@
 # Tilt Controller
 
-An Android controller prototype built with Kotlin and Jetpack Compose. Turn a phone or tablet like a steering wheel, or use touch steering, and see the controller state update locally.
+Tilt Controller is a native Android gamepad with a customizable fullscreen layout. The app currently previews controller input locally on Android.
 
-## Run on Android
+## Controls
 
-1. Open this folder in Android Studio. The project uses Gradle 9.5, Android SDK Platform 37, and Java 17 or newer. Android Studio's bundled JDK works if it meets the Gradle requirements.
-2. Connect your Nothing Phone (2) or Galaxy Tab S9 with USB debugging enabled. Select the device and run the `app` configuration.
-3. Choose **Tilt**, hold the device in your preferred center position, and tap **Calibrate**. Turn it clockwise and verify the wheel moves right. Hold and release **Accelerate** and **Brake**.
-4. Switch to **Touch** and try both steering buttons. Hold a pedal while switching apps, then return and verify the pedal is released. Returning to Tilt requires calibration again.
+- The default layout includes A/B/X/Y, a D-pad, both sticks and stick clicks, LB/RB, analog LT/RT, View, Menu, Guide, and Share.
+- Analog triggers respond across their full width and show the current pressure. LT and RT can each switch to a digital hold button.
+- **Edit layout** opens a canvas for adding, moving, removing, and resizing controls. The toolbar can dock at either edge. **Done** saves the layout on the device.
+- **Add controls → More** includes a tilt steering control and a driving preset. Hold the device steady and tap **Calibrate** to set the steering center.
 
-If you build from PowerShell with `JAVA_HOME` and the Android SDK configured, use:
+## Build and run
 
-```powershell
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+Open this directory in Android Studio with Android SDK Platform 37 and JDK 25 available. Select an Android device and run the `app` configuration. The minimum supported version is Android 8.0 (API 26).
+
+Build the debug APK and run the local unit tests with the Gradle wrapper:
+
+```sh
+./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+On Windows, use `gradlew.bat` with the same tasks. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-## How input flows
+## Implementation
 
-- `MainActivity.kt` registers the Android orientation sensor while Tilt mode is active. It remaps readings to the current display axes and clears controls when the app pauses.
-- `Steering.kt` holds the calibrated orientation and converts rotation to a normalized steering value from -1 to +1. It also defines the controller state used by the preview.
-- `ControllerScreen.kt` draws the wheel and sends press and release events to that state. Touch steering also works on devices without a rotation sensor.
-
-The next milestone is streaming this controller state to a Python receiver on Windows over local Wi-Fi.
+The app uses Kotlin and Jetpack Compose. Input processing and layout geometry are unit-tested separately from the UI. Layouts store normalized positions and sizes in local preferences. Android's orientation sensor is active when tilt steering is part of the saved layout.
