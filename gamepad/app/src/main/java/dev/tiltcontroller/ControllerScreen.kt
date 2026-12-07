@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,14 +77,17 @@ internal val Cockpit = darkColorScheme(
 internal fun ControllerScreen(
     state: ControllerState,
     layout: ControlLayout,
+    tiltTarget: Control,
     editing: Boolean,
     onEdit: () -> Unit,
     onChangeLayout: (ControlLayout) -> Unit,
+    onChangeTiltTarget: (Control) -> Unit,
     onDrivingLayout: () -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
+    onToggleTilt: () -> Unit,
     onCalibrate: () -> Unit,
-    onInput: (Control, GamepadInput) -> Unit,
+    onInput: (Control, GamepadInput, Boolean) -> Unit,
 ) {
     MaterialTheme(colorScheme = Cockpit) {
         val protectedInsets = WindowInsets.displayCutout.union(WindowInsets.waterfall).union(WindowInsets.captionBar)
@@ -104,7 +108,20 @@ internal fun ControllerScreen(
                 }
             }
             BackHandler(enabled = !editing && editBounds == null, onBack = onEdit)
-            ControlCanvas(state, layout, editing, onChangeLayout, onDrivingLayout, onCancel, onSave, onCalibrate, onInput)
+            ControlCanvas(
+                state = state,
+                layout = layout,
+                tiltTarget = tiltTarget,
+                editing = editing,
+                onChangeLayout = onChangeLayout,
+                onChangeTiltTarget = onChangeTiltTarget,
+                onDrivingLayout = onDrivingLayout,
+                onCancel = onCancel,
+                onSave = onSave,
+                onToggleTilt = onToggleTilt,
+                onCalibrate = onCalibrate,
+                onInput = onInput,
+            )
             if (editBounds != null) {
                 TextButton(
                     onClick = onEdit,
@@ -123,13 +140,16 @@ private data class LayoutDrag(val control: Control, val point: Offset, val fromM
 private fun ControlCanvas(
     state: ControllerState,
     layout: ControlLayout,
+    tiltTarget: Control,
     editing: Boolean,
     onChangeLayout: (ControlLayout) -> Unit,
+    onChangeTiltTarget: (Control) -> Unit,
     onDrivingLayout: () -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
+    onToggleTilt: () -> Unit,
     onCalibrate: () -> Unit,
-    onInput: (Control, GamepadInput) -> Unit,
+    onInput: (Control, GamepadInput, Boolean) -> Unit,
 ) {
     var showMenu by remember(editing) { mutableStateOf(false) }
     var selected by remember(editing) { mutableStateOf<Control?>(null) }
@@ -265,10 +285,11 @@ private fun ControlCanvas(
                             )
                         }
                 } else Modifier
+                val displayState = if (editing) state.copy(tiltTarget = tiltTarget) else state
                 ControllerControl(
-                    control, state, editing, selected == control,
+                    control, displayState, editing, selected == control,
                     active != null && !layout.canPlace(control, placed, viewport::getValue),
-                    onCalibrate, { onInput(control, it) },
+                    onToggleTilt, onCalibrate, { input, touching -> onInput(control, input, touching) },
                     Modifier.zIndex(if (active == null) 0f else 3f).place(sizing.bounds(placed)).then(move),
                 )
             }
@@ -299,9 +320,9 @@ private fun ControlCanvas(
                 val sizing = viewport.getValue(menuDrag.control)
                 val position = sizing.atCenter(menuDrag.point.x, menuDrag.point.y)
                 ControllerControl(
-                    menuDrag.control, state, true, true,
+                    menuDrag.control, state.copy(tiltTarget = tiltTarget), true, true,
                     !layout.canPlace(menuDrag.control, position, viewport::getValue),
-                    {}, {}, Modifier.zIndex(5f).place(sizing.bounds(position)),
+                    {}, {}, { _, _ -> }, Modifier.zIndex(5f).place(sizing.bounds(position)),
                 )
             }
             if (editing && drag == null) {
@@ -314,10 +335,13 @@ private fun ControlCanvas(
                     else -> Alignment.BottomCenter
                 }
                 EditorDock(
-                    chosen, scale, resizing, showMenu, dockAtTop, feedback,
-                    onResize = { delta ->
+                    chosen, scale, tiltTarget, resizing, showMenu, dockAtTop, feedback,
+                    onToggleTiltTarget = {
+                        onChangeTiltTarget(if (tiltTarget == Control.RS) Control.LS else Control.RS)
+                    },
+                    onResize = { requestedScale ->
                         chosen?.let { control ->
-                            val size = ((scale + delta) * 10).roundToInt() / 10f
+                            val size = (requestedScale / CONTROL_SCALE_STEP).roundToInt() * CONTROL_SCALE_STEP
                             val updated = currentLayout.resize(control, size, viewport::getValue)
                             feedback = if (updated == null) "Controls need room" else null
                             if (updated != null) changeLayout(updated)
@@ -345,10 +369,12 @@ private fun ControlCanvas(
 private fun EditorDock(
     selected: Control?,
     scale: Float,
+    tiltTarget: Control,
     resizing: Boolean,
     showMenu: Boolean,
     dockAtTop: Boolean,
     feedback: String?,
+    onToggleTiltTarget: () -> Unit,
     onResize: (Float) -> Unit,
     onToggleSize: () -> Unit,
     onRemove: () -> Unit,
@@ -372,10 +398,26 @@ private fun EditorDock(
                 )
             }
             if (selected != null && resizing) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { onResize(-.1f) }, enabled = scale > MIN_CONTROL_SCALE) { Text("Smaller") }
-                    Text("${selected.label} · ${(scale * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
-                    TextButton(onClick = { onResize(.1f) }, enabled = scale < MAX_CONTROL_SCALE) { Text("Larger") }
+                Text(
+                    "${selected.label} · ${(scale * 100f).roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = { onResize(scale - CONTROL_SCALE_STEP) },
+                        enabled = scale > MIN_CONTROL_SCALE,
+                    ) { Text("Smaller") }
+                    Slider(
+                        value = scale,
+                        onValueChange = onResize,
+                        valueRange = MIN_CONTROL_SCALE..MAX_CONTROL_SCALE,
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "Control size" },
+                    )
+                    TextButton(
+                        onClick = { onResize(scale + CONTROL_SCALE_STEP) },
+                        enabled = scale < MAX_CONTROL_SCALE,
+                    ) { Text("Larger") }
                 }
             }
             FlowRow(
@@ -383,6 +425,9 @@ private fun EditorDock(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 if (selected != null) {
+                    if (selected == Control.TILT) {
+                        TextButton(onClick = onToggleTiltTarget) { Text("Steers: ${tiltTarget.shortLabel}") }
+                    }
                     TextButton(onClick = onToggleSize) { Text(if (resizing) "Close size" else "Size") }
                     TextButton(onClick = onRemove) { Text("Remove") }
                 }

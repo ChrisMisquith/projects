@@ -31,6 +31,10 @@ internal class TiltSteering {
         center = current?.copyOf()
     }
 
+    fun clearCalibration() {
+        center = null
+    }
+
     fun reset() {
         current = null
         center = null

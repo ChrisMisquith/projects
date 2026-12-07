@@ -2,6 +2,7 @@ package dev.tiltcontroller
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -11,13 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,7 +30,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -43,8 +46,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 private fun Control.accent(): Color = when (this) {
@@ -61,12 +66,14 @@ internal fun ControllerControl(
     editing: Boolean,
     selected: Boolean,
     blocked: Boolean,
+    onToggleTilt: () -> Unit,
     onCalibrate: () -> Unit,
-    onInput: (GamepadInput) -> Unit,
+    onInput: (GamepadInput, Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val value = if (editing) Neutral else state[control]
     val accent = control.accent()
+    val tiltActive = control.kind == InputKind.TILT && !editing && state.calibrated
     val active = control.kind == InputKind.BUTTON && value != Neutral
     val input = if (editing || control.kind == InputKind.TILT) Modifier else Modifier.playInput(control, value, onInput)
 
@@ -77,28 +84,32 @@ internal fun ControllerControl(
             blocked -> BorderStroke(2.dp, Cockpit.error)
             selected -> BorderStroke(2.dp, Mint)
             editing -> BorderStroke(1.dp, Cockpit.outline)
-            control.kind == InputKind.TRIGGER || control.kind == InputKind.STEERING ->
+            tiltActive -> BorderStroke(1.5.dp, Mint)
+            control.kind == InputKind.TRIGGER || control.kind == InputKind.STEERING || control.kind == InputKind.TILT ->
                 BorderStroke(1.dp, Cockpit.outline.copy(alpha = .58f))
             else -> null
         },
         color = when {
             control.kind == InputKind.DPAD -> Color.Transparent
             active -> accent
+            tiltActive -> Mint.copy(alpha = .16f)
             else -> Cockpit.surface
         },
         contentColor = if (active) Cockpit.onPrimary else Cockpit.onSurface,
     ) {
         when (control.kind) {
-            InputKind.STICK -> Stick(control, value, accent)
+            InputKind.STICK -> Stick(control, value, accent, tiltDriven = !editing && state.isTiltControlling(control))
             InputKind.DPAD -> DirectionPad(value)
             InputKind.TRIGGER -> Track(control, value.x, accent, horizontal = false)
             InputKind.STEERING -> Track(control, value.x, accent, horizontal = true)
-            InputKind.TILT -> TiltWheel(state, value.x, editing, onCalibrate)
-            InputKind.BUTTON -> Box(contentAlignment = Alignment.Center) {
-                Text(
-                    control.label, maxLines = 1, fontWeight = FontWeight.SemiBold,
-                    style = if (control in FaceButtons) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium,
+            InputKind.TILT -> TiltButton(state, value.x, editing, onToggleTilt, onCalibrate)
+            InputKind.BUTTON -> BoxWithConstraints(contentAlignment = Alignment.Center) {
+                ControlLabel(
+                    control.label,
+                    width = maxWidth * .88f,
+                    height = maxHeight * if (control in FaceButtons) .80f else .67f,
                     color = if (active) Cockpit.onPrimary else accent,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
@@ -109,25 +120,31 @@ private val FaceButtons = setOf(Control.A, Control.B, Control.X, Control.Y)
 private const val STICK_TRAVEL = .29f
 
 @Composable
-private fun Stick(control: Control, value: GamepadInput, accent: Color) {
+private fun Stick(control: Control, value: GamepadInput, accent: Color, tiltDriven: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val diameter = minOf(maxWidth, maxHeight)
         Canvas(Modifier.matchParentSize()) {
             val radius = size.minDimension * .465f
             drawCircle(Cockpit.surfaceVariant, radius)
-            drawCircle(Cockpit.outline.copy(alpha = .62f), radius, style = Stroke(.65.dp.toPx()))
+            drawCircle(
+                if (tiltDriven) accent.copy(alpha = .78f) else Cockpit.outline.copy(alpha = .62f),
+                radius,
+                style = Stroke(if (tiltDriven) 1.25.dp.toPx() else .65.dp.toPx()),
+            )
             val point = center + Offset(value.x, -value.y) * (size.minDimension * STICK_TRAVEL)
-            drawCircle(accent.copy(alpha = .22f), size.minDimension * .15f, point)
-            drawCircle(accent.copy(alpha = .55f), size.minDimension * .15f, point, style = Stroke(.65.dp.toPx()))
+            drawCircle(accent.copy(alpha = if (tiltDriven) .30f else .22f), size.minDimension * .15f, point)
+            drawCircle(accent.copy(alpha = if (tiltDriven) .82f else .55f), size.minDimension * .15f, point, style = Stroke(.65.dp.toPx()))
         }
-        Text(
-            if (control == Control.LS) "LS" else "RS",
-            Modifier.absoluteOffset {
+        ControlLabel(
+            control.shortLabel,
+            modifier = Modifier.absoluteOffset {
                 val travel = diameter.toPx() * STICK_TRAVEL
                 IntOffset((value.x * travel).roundToInt(), (-value.y * travel).roundToInt())
             },
-            color = Cockpit.onSurface.copy(alpha = .69f),
-            style = MaterialTheme.typography.labelSmall,
+            color = if (tiltDriven) accent else Cockpit.onSurface.copy(alpha = .69f),
+            width = diameter * .29f,
+            height = diameter * .29f,
+            limit = 26f,
         )
     }
 }
@@ -135,7 +152,7 @@ private fun Stick(control: Control, value: GamepadInput, accent: Color) {
 @Composable
 private fun DirectionPad(value: GamepadInput) {
     Canvas(Modifier.fillMaxSize()) {
-        val arm = size.minDimension * .22f
+        val arm = size.minDimension * .29f
         fun segment(x: Int, y: Int, active: Boolean) {
             val spacing = arm * 1.13f
             val point = center + Offset(x * spacing, y * spacing) - Offset(arm / 2, arm / 2)
@@ -154,7 +171,12 @@ private fun DirectionPad(value: GamepadInput) {
 
 @Composable
 private fun Track(control: Control, value: Float, accent: Color, horizontal: Boolean) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val labelWidth = maxWidth * if (horizontal) .53f else .85f
+        val amountWidth = maxWidth * if (horizontal) .32f else .85f
+        val labelHeight = maxHeight * if (horizontal) .72f else .35f
+        val amountHeight = maxHeight * if (horizontal) .72f else .43f
+        val gap = minOf(6.dp, maxWidth * .03f)
         Canvas(Modifier.matchParentSize()) {
             drawRect(Cockpit.surfaceVariant)
             if (horizontal) {
@@ -184,50 +206,151 @@ private fun Track(control: Control, value: Float, accent: Color, horizontal: Boo
         val label = if (horizontal) "Steering" else control.label
         val amount = "${(value * 100f).roundToInt()}%"
         if (horizontal) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AnalogLabel(label, amount)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                ControlLabel(label, labelWidth, labelHeight, Cockpit.onSurface.copy(alpha = .65f), limit = 30f)
+                ControlLabel(amount, amountWidth, amountHeight, Cockpit.onSurface.copy(alpha = .89f), limit = 34f)
             }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                AnalogLabel(label, amount)
+                ControlLabel(label, labelWidth, labelHeight, Cockpit.onSurface.copy(alpha = .65f), limit = 30f)
+                ControlLabel(amount, amountWidth, amountHeight, Cockpit.onSurface.copy(alpha = .89f), limit = 34f)
             }
         }
     }
 }
 
 @Composable
-private fun AnalogLabel(label: String, amount: String) {
-    Text(label, color = Cockpit.onSurface.copy(alpha = .65f), style = MaterialTheme.typography.labelSmall)
-    Text(amount, color = Cockpit.onSurface.copy(alpha = .89f), style = MaterialTheme.typography.labelMedium)
+private fun ControlLabel(
+    text: String,
+    width: Dp,
+    height: Dp,
+    color: Color,
+    modifier: Modifier = Modifier,
+    limit: Float = 42f,
+    fontWeight: FontWeight = FontWeight.Medium,
+) {
+    val availableSize = minOf(height * .44f, width / (.65f * text.length + .35f))
+    val pointSize = with(LocalDensity.current) { availableSize.toSp().value.coerceIn(4f, limit).sp }
+    Text(
+        text, modifier = modifier, color = color, fontSize = pointSize, lineHeight = pointSize * 1.15f,
+        letterSpacing = 0.sp, fontWeight = fontWeight, maxLines = 1, softWrap = false,
+    )
 }
 
 @Composable
-private fun TiltWheel(state: ControllerState, value: Float, editing: Boolean, onCalibrate: () -> Unit) {
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.weight(1f).fillMaxWidth()) {
-            val radius = size.minDimension * .38f
-            val line = 3.dp.toPx()
-            rotate(value * STEERING_LIMIT_DEGREES) {
-                drawCircle(Mint, radius, style = Stroke(line))
-                drawLine(Mint, center, center + Offset(-.97f, -.24f) * radius, line, StrokeCap.Round)
-                drawLine(Mint, center, center + Offset(.97f, -.24f) * radius, line, StrokeCap.Round)
-                drawLine(Mint, center, center + Offset(0f, 1f) * radius, line, StrokeCap.Round)
+private fun TiltButton(
+    state: ControllerState,
+    value: Float,
+    editing: Boolean,
+    onToggleTilt: () -> Unit,
+    onCalibrate: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val interaction = if (editing) {
+        Modifier
+    } else {
+        Modifier
+            .combinedClickable(
+                enabled = state.sensorReady,
+                onClickLabel = if (state.calibrated) "Turn off tilt steering" else "Turn on and calibrate tilt steering",
+                onLongClickLabel = "Recalibrate tilt center",
+                role = Role.Button,
+                onClick = onToggleTilt,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCalibrate()
+                },
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Tilt steering (${state.resolvedTiltTarget.shortLabel})"
+                stateDescription = when {
+                    !state.sensorAvailable -> "Unavailable"
+                    !state.sensorReady -> "Starting sensor"
+                    !state.calibrated -> "Off"
+                    else -> "On, ${(value * 100f).roundToInt()}%"
+                }
+                if (state.sensorReady) {
+                    customActions = listOf(
+                        CustomAccessibilityAction("Recalibrate") {
+                            onCalibrate()
+                            true
+                        },
+                    )
+                }
+            }
+    }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize().then(interaction).padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val iconSize = minOf(20.dp, maxHeight * .48f, maxWidth * .48f)
+        val showLabel = maxWidth >= 52.dp
+        val showTarget = (state.sensorAvailable || editing) && maxHeight >= 40.dp
+        val labelWidth = (maxWidth - iconSize - 5.dp).coerceAtLeast(0.dp)
+        val primaryHeight = maxHeight * if (showTarget) .56f else .84f
+        val targetHeight = maxHeight * .4f
+        val active = state.calibrated && !editing
+        val iconColor = when {
+            !state.sensorAvailable && !editing -> Cockpit.outline
+            active -> Mint
+            else -> Cockpit.onSurfaceVariant
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Canvas(Modifier.size(iconSize)) {
+                val radius = size.minDimension * .42f
+                val line = (size.minDimension * .11f).coerceAtLeast(1.5.dp.toPx())
+                rotate(if (active) value * STEERING_LIMIT_DEGREES else 0f) {
+                    drawCircle(iconColor, radius, style = Stroke(line))
+                    drawLine(iconColor, center, center + Offset(-.97f, -.24f) * radius, line, StrokeCap.Round)
+                    drawLine(iconColor, center, center + Offset(.97f, -.24f) * radius, line, StrokeCap.Round)
+                    drawLine(iconColor, center, center + Offset(0f, 1f) * radius, line, StrokeCap.Round)
+                }
+            }
+            if (showLabel) {
+                val target = state.resolvedTiltTarget.shortLabel
+                val primaryText = when {
+                    !state.sensorAvailable && !editing -> "N/A"
+                    active -> "${(value * 100f).roundToInt()}%"
+                    else -> "Tilt"
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ControlLabel(
+                        primaryText,
+                        width = labelWidth,
+                        height = primaryHeight,
+                        color = if (active) Cockpit.onSurface else Cockpit.onSurfaceVariant,
+                        limit = 26f,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                    if (showTarget) {
+                        ControlLabel(
+                            target,
+                            width = labelWidth,
+                            height = targetHeight,
+                            color = if (active) Mint else Cockpit.onSurfaceVariant.copy(alpha = .72f),
+                            limit = 19f,
+                        )
+                    }
+                }
             }
         }
-        Text(
-            if (state.calibrated) "${(value * 100f).roundToInt()}%" else "Tilt steering",
-            style = MaterialTheme.typography.labelSmall,
-        )
-        TextButton(onClick = onCalibrate, enabled = state.sensorReady && !editing) { Text("Calibrate") }
     }
 }
 
 @Composable
-private fun Modifier.playInput(control: Control, value: GamepadInput, onInput: (GamepadInput) -> Unit): Modifier {
+private fun Modifier.playInput(control: Control, value: GamepadInput, onInput: (GamepadInput, Boolean) -> Unit): Modifier {
     val update by rememberUpdatedState(onInput)
     return pointerInput(control) {
         awaitEachGesture {
             val down = awaitFirstDown()
+            if (control.kind == InputKind.DPAD &&
+                (down.position.x < 0f || down.position.x >= size.width ||
+                    down.position.y < 0f || down.position.y >= size.height)
+            ) return@awaitEachGesture
             down.consume()
             fun inputAt(point: Offset): GamepadInput {
                 val x = point.x / size.width.coerceAtLeast(1)
@@ -245,19 +368,19 @@ private fun Modifier.playInput(control: Control, value: GamepadInput, onInput: (
             }
             try {
                 var previous = inputAt(down.position)
-                update(previous)
+                update(previous, true)
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed || change.isConsumed) break
                     change.consume()
                     val next = inputAt(change.position)
                     if (next != previous) {
-                        update(next)
+                        update(next, true)
                         previous = next
                     }
                 }
             } finally {
-                update(Neutral)
+                update(Neutral, false)
             }
         }
     }.semantics(mergeDescendants = true) {
@@ -270,18 +393,18 @@ private fun Modifier.playInput(control: Control, value: GamepadInput, onInput: (
         if (control.kind == InputKind.BUTTON) {
             role = Role.Button
             onClick(label = if (value == Neutral) "Press" else "Release") {
-                onInput(if (value == Neutral) GamepadInput(1f) else Neutral)
+                onInput(if (value == Neutral) GamepadInput(1f) else Neutral, false)
                 true
             }
         } else if (control.kind == InputKind.TRIGGER || control.kind == InputKind.STEERING) {
             val range = if (control.kind == InputKind.TRIGGER) 0f..1f else -1f..1f
             progressBarRangeInfo = ProgressBarRangeInfo(value.x, range)
             setProgress {
-                onInput(GamepadInput(it.coerceIn(range)))
+                onInput(GamepadInput(it.coerceIn(range)), false)
                 true
             }
             customActions = listOf(CustomAccessibilityAction("Release") {
-                onInput(Neutral)
+                onInput(Neutral, false)
                 true
             })
         }

@@ -7,7 +7,8 @@ Tilt Controller is a native Android gamepad with a customizable fullscreen layou
 - The default layout includes A/B/X/Y, a D-pad, both sticks and stick clicks, LB/RB, analog LT/RT, View, Menu, Guide, and Share.
 - Analog triggers respond across their full width and show the current pressure. LT and RT can each switch to a digital hold button.
 - **Edit layout** opens a canvas for adding, moving, removing, and resizing controls. The toolbar can dock at either edge. **Done** saves the layout on the device.
-- **Add controls → More** includes a tilt steering control and a driving preset. Hold the device steady and tap **Calibrate** to set the steering center.
+- Select a control and open **Size** for a 40–260% slider and 5% adjustments. Larger sizes depend on the space around the control. Button labels follow the control size. The D-pad keeps diagonal input in its smaller touch area.
+- **Add controls → More** includes a compact tilt steering toggle and a driving preset. Tap **Tilt** to turn tilt steering on and set the center angle (long-press to recalibrate, tap again to turn off). Tilt drives the Left Stick (or Right Stick, configurable in **Edit layout**) without conflicting with manual thumbstick input: touching the stick temporarily takes manual control until released.
 
 ## Build and run
 

@@ -6,6 +6,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Bundle
 import android.view.Surface
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -30,39 +31,73 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val screenMatrix = FloatArray(9)
     private var lastDisplayRotation: Int? = null
     private var listening = false
+    private var pendingCalibration = false
 
     private var state by mutableStateOf(ControllerState())
     private var savedLayout by mutableStateOf(XboxLayout)
+    private var savedTiltTarget by mutableStateOf(Control.LS)
     private var draft by mutableStateOf<ControlLayout?>(null)
+    private var draftTiltTarget by mutableStateOf<Control?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val transparent = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(transparent), SystemBarStyle.dark(transparent))
         enterFullscreen()
-        state = ControllerState(sensorAvailable = rotationSensor != null)
         savedLayout = preferences.loadLayout()
+        savedTiltTarget = preferences.loadTiltTarget()
+        state = ControllerState(sensorAvailable = rotationSensor != null, tiltTarget = savedTiltTarget)
         draft = savedInstanceState?.getString("gamepad.draft")?.let(::decodeLayout)
+        draftTiltTarget = savedInstanceState?.getString("gamepad.tiltTarget")?.let {
+            if (it == Control.RS.name) Control.RS else Control.LS
+        }
         setContent {
             ControllerScreen(
                 state = state,
                 layout = draft ?: savedLayout,
+                tiltTarget = draftTiltTarget ?: savedTiltTarget,
                 editing = draft != null,
                 onEdit = {
+                    pendingCalibration = false
                     state = state.releaseAll()
                     draft = savedLayout
+                    draftTiltTarget = savedTiltTarget
                 },
                 onChangeLayout = { draft = it },
-                onDrivingLayout = { draft = preferences.drivingLayout() },
-                onCancel = { draft = null },
-                onSave = ::saveLayout,
-                onCalibrate = {
-                    steering.calibrate()
-                    state = state.withInput(Control.TILT, Neutral).copy(calibrated = steering.calibrated)
+                onChangeTiltTarget = { draftTiltTarget = it },
+                onDrivingLayout = {
+                    draft = preferences.drivingLayout()
+                    draftTiltTarget = Control.LS
                 },
-                onInput = { control, input ->
-                    if (input == Neutral || (draft == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
-                        state = state.withInput(control, input)
+                onCancel = {
+                    draft = null
+                    draftTiltTarget = null
+                },
+                onSave = ::saveLayout,
+                onToggleTilt = {
+                    if (state.sensorAvailable) {
+                        if (steering.calibrated || pendingCalibration) {
+                            pendingCalibration = false
+                            steering.clearCalibration()
+                            state = state.withInput(Control.TILT, Neutral).copy(calibrated = false)
+                        } else {
+                            steering.calibrate()
+                            pendingCalibration = !steering.calibrated
+                            state = state.withInput(Control.TILT, Neutral).copy(calibrated = steering.calibrated)
+                        }
+                    }
+                },
+                onCalibrate = {
+                    if (state.sensorAvailable) {
+                        steering.calibrate()
+                        pendingCalibration = !steering.calibrated
+                        state = state.withInput(Control.TILT, Neutral).copy(calibrated = steering.calibrated)
+                    }
+                },
+                onInput = { control, input, touching ->
+                    if ((!touching && input == Neutral) || (draft == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
+                        state = state.withInput(control, input, touching)
                     }
                 },
             )
@@ -94,13 +129,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onSaveInstanceState(outState: Bundle) {
         draft?.let { outState.putString("gamepad.draft", encodeLayout(it)) }
+        draftTiltTarget?.let { outState.putString("gamepad.tiltTarget", it.name) }
         super.onSaveInstanceState(outState)
     }
 
     private fun saveLayout() {
         savedLayout = draft ?: return
+        savedTiltTarget = draftTiltTarget ?: savedTiltTarget
         preferences.saveLayout(savedLayout)
+        preferences.saveTiltTarget(savedTiltTarget)
         draft = null
+        draftTiltTarget = null
+        state = state.copy(tiltTarget = savedTiltTarget)
         updateSensor()
     }
 
@@ -115,6 +155,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun stopSensor() {
+        pendingCalibration = false
         if (listening) sensorManager.unregisterListener(this)
         listening = false
         lastDisplayRotation = null
@@ -126,6 +167,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!listening) return
         val rotation = window.decorView.display?.rotation ?: return
         if (rotation != lastDisplayRotation) {
+            pendingCalibration = false
             steering.reset()
             lastDisplayRotation = rotation
         }
@@ -138,7 +180,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
         }
         if (!SensorManager.remapCoordinateSystem(deviceMatrix, screenX, screenY, screenMatrix)) return
-        val value = steering.update(screenMatrix)
+        var value = steering.update(screenMatrix)
+        if (pendingCalibration && !steering.calibrated) {
+            steering.calibrate()
+            pendingCalibration = false
+            value = steering.update(screenMatrix)
+        }
         state = state.withInput(Control.TILT, if (draft == null) GamepadInput(value) else Neutral)
             .copy(sensorReady = true, calibrated = steering.calibrated)
     }

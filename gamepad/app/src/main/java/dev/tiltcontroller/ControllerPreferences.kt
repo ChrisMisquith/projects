@@ -11,6 +11,14 @@ internal class ControllerPreferences(context: Context) {
         preferences.edit().putString("gamepad.layout", encodeLayout(layout)).apply()
     }
 
+    fun loadTiltTarget(): Control =
+        if (preferences.getString("gamepad.tiltTarget", null) == Control.RS.name) Control.RS else Control.LS
+
+    fun saveTiltTarget(target: Control) {
+        val resolved = if (target == Control.RS) Control.RS else Control.LS
+        preferences.edit().putString("gamepad.tiltTarget", resolved.name).apply()
+    }
+
     // Keep the previous driving configuration accessible as a preset after upgrading.
     fun drivingLayout(): ControlLayout {
         val steering = preferences.getString("steering", "TILT")

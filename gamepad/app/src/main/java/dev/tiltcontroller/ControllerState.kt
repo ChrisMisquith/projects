@@ -32,6 +32,13 @@ internal enum class Control(val label: String, val kind: InputKind = InputKind.B
             RT_BUTTON -> RT_ANALOG
             else -> null
         }
+
+    val shortLabel: String
+        get() = when (this) {
+            LS -> "LS"
+            RS -> "RS"
+            else -> label
+        }
 }
 
 internal data class GamepadInput(val x: Float = 0f, val y: Float = 0f)
@@ -58,14 +65,54 @@ internal data class ControllerState(
     val sensorAvailable: Boolean = false,
     val sensorReady: Boolean = false,
     val calibrated: Boolean = false,
+    val tiltTarget: Control = Control.LS,
     val inputs: Map<Control, GamepadInput> = emptyMap(),
+    val activeTouches: Set<Control> = emptySet(),
 ) {
-    operator fun get(control: Control): GamepadInput = inputs[control] ?: Neutral
+    val resolvedTiltTarget: Control
+        get() = if (tiltTarget == Control.RS) Control.RS else Control.LS
 
-    fun withInput(control: Control, input: GamepadInput) =
-        copy(inputs = if (input == Neutral) inputs - control else inputs + (control to input))
+    operator fun get(control: Control): GamepadInput = when (control) {
+        Control.LS, Control.RS -> resolvedStick(control)
+        else -> inputs[control] ?: Neutral
+    }
 
-    fun releaseAll() = copy(inputs = emptyMap())
+    fun isTiltControlling(stick: Control): Boolean =
+        (stick == Control.LS || stick == Control.RS) &&
+            calibrated &&
+            resolvedTiltTarget == stick &&
+            !isStickManuallyHeld(stick) &&
+            (stick != Control.LS || digitalSteerInput() == null && Control.STEERING !in inputs)
+
+    fun withInput(control: Control, input: GamepadInput, touching: Boolean = false) = copy(
+        inputs = if (input == Neutral) inputs - control else inputs + (control to input),
+        activeTouches = if (touching) activeTouches + control else activeTouches - control,
+    )
+
+    fun releaseAll() = copy(inputs = emptyMap(), activeTouches = emptySet())
+
+    private fun isStickManuallyHeld(stick: Control): Boolean =
+        stick in activeTouches || stick in inputs
+
+    private fun digitalSteerInput(): GamepadInput? {
+        val leftActive = Control.LEFT in inputs
+        val rightActive = Control.RIGHT in inputs
+        if (!leftActive && !rightActive) return null
+        val x = (if (rightActive) 1f else 0f) - (if (leftActive) 1f else 0f)
+        return GamepadInput(x)
+    }
+
+    private fun resolvedStick(stick: Control): GamepadInput {
+        if (isStickManuallyHeld(stick)) return inputs[stick] ?: Neutral
+        if (stick == Control.LS) {
+            digitalSteerInput()?.let { return it }
+            inputs[Control.STEERING]?.let { return it }
+        }
+        if (calibrated && resolvedTiltTarget == stick) {
+            return inputs[Control.TILT] ?: Neutral
+        }
+        return Neutral
+    }
 }
 
 internal fun steeringAt(position: Float) = position.coerceIn(0f, 1f) * 2f - 1f

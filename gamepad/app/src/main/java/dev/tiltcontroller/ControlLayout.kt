@@ -4,8 +4,10 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 
-internal const val MIN_CONTROL_SCALE = 0.7f
-internal const val MAX_CONTROL_SCALE = 1.6f
+internal const val MIN_CONTROL_SCALE = 0.40f
+internal const val MAX_CONTROL_SCALE = 2.60f
+internal const val CONTROL_SCALE_STEP = 0.05f
+private const val DPAD_FOOTPRINT = 0.76f
 
 internal data class ControlPosition(val x: Float, val y: Float, val scale: Float = 1f) {
     fun movedBy(dx: Float, dy: Float, horizontalTravel: Float, verticalTravel: Float) = ControlPosition(
@@ -74,7 +76,8 @@ private fun defaultCenter(control: Control): ControlPosition = when (control) {
     Control.X -> ControlPosition(.80f, .59f)
     Control.B -> ControlPosition(.96f, .59f)
     Control.A -> ControlPosition(.88f, .79f)
-    Control.TILT, Control.STEERING -> ControlPosition(.22f, .55f)
+    Control.TILT -> ControlPosition(.50f, .60f)
+    Control.STEERING -> ControlPosition(.22f, .55f)
     Control.LEFT -> ControlPosition(.08f, .58f)
     Control.RIGHT -> ControlPosition(.22f, .58f)
     Control.BRAKE -> ControlPosition(.88f, .83f)
@@ -83,15 +86,17 @@ private fun defaultCenter(control: Control): ControlPosition = when (control) {
 internal fun controlSize(control: Control, width: Float, height: Float, density: Float): ControlSize {
     val dp = when (control.kind) {
         InputKind.STICK, InputKind.DPAD -> minOf(104f * density, width * .15f, height * .35f)
-        InputKind.BUTTON -> minOf(54f * density, width * .086f, height * .16f)
+        InputKind.BUTTON, InputKind.TILT -> minOf(54f * density, width * .086f, height * .16f)
         else -> 0f
     }
+    val wideButtonWidth = minOf(70f * density, width * .105f)
     val size = when (control.kind) {
-        InputKind.TILT -> minOf(142f * density, width * .28f) to minOf(160f * density, height * .76f)
+        InputKind.TILT -> wideButtonWidth to dp
+        InputKind.DPAD -> (dp * DPAD_FOOTPRINT).let { it to it }
         InputKind.STEERING -> minOf(198f * density, width * .30f) to minOf(84f * density, height * .36f)
         InputKind.TRIGGER -> minOf(67f * density, width * .13f) to minOf(105f * density, height * .28f)
         InputKind.BUTTON -> if (control in setOf(Control.MENU, Control.VIEW, Control.SHARE, Control.BRAKE)) {
-            minOf(70f * density, width * .105f) to dp
+            wideButtonWidth to dp
         } else dp to dp
         else -> dp to dp
     }
@@ -115,6 +120,7 @@ internal fun ControlLayout.resize(
     scale: Float,
     sizeOf: (Control) -> ControlSize,
 ): ControlLayout? {
+    if (control !in this || !scale.isFinite()) return null
     val base = sizeOf(control)
     val before = this[control] ?: base.default(control)
     val bounds = base.scaled(before.scale).bounds(before)
@@ -122,7 +128,9 @@ internal fun ControlLayout.resize(
     val position = base.scaled(targetScale)
         .atCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
         .copy(scale = targetScale)
-    return if (canPlace(control, position, sizeOf)) place(control, position) else null
+    // A smaller control stays within the space it already occupies. This also lets
+    // users resolve a collision when a saved layout is opened at a different size.
+    return if (targetScale < before.scale || canPlace(control, position, sizeOf)) place(control, position) else null
 }
 
 internal fun editButtonBounds(

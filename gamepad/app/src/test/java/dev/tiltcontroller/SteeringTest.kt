@@ -43,6 +43,23 @@ class SteeringTest {
         assertEquals(0f, steering.update(orientation(0.0, 60.0)), 0f)
     }
 
+    @Test
+    fun `clearing calibration pauses steering while preserving sensor orientation for quick toggle`() {
+        val steering = TiltSteering()
+        steering.update(orientation(20.0, 0.0))
+        steering.calibrate()
+        assertEquals(0.5f, steering.update(orientation(20.0, 18.5)), 0.0001f)
+
+        steering.clearCalibration()
+        assertFalse(steering.calibrated)
+        assertEquals(0f, steering.update(orientation(20.0, 18.5)), 0f)
+
+        steering.calibrate()
+        assertEquals(true, steering.calibrated)
+        assertEquals(0f, steering.update(orientation(20.0, 18.5)), 0.0001f)
+        assertEquals(-0.5f, steering.update(orientation(20.0, 0.0)), 0.0001f)
+    }
+
     private fun orientation(incline: Double, clockwise: Double): FloatArray {
         val pitch = Math.toRadians(incline)
         val turn = Math.toRadians(-clockwise)
