@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TiltController"
+rootProject.name = "StickRelay"
 include(":app")

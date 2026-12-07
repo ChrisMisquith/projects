@@ -1,6 +1,6 @@
-# Tilt Controller
+# StickRelay
 
-Tilt Controller is a native Android gamepad with a customizable fullscreen layout. The app currently previews controller input locally on Android.
+StickRelay is a native Android gamepad with a customizable fullscreen layout. The app currently previews controller input locally on Android.
 
 ## Controls
 
